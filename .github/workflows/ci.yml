@@ -1,0 +1,84 @@
+name: CI
+
+# Every pull request and every push to main / feature/** gets a green or red check (Catzoid TODO #33): type-check,
+# the app build, the tests, and an unsigned package for each system. Not the release build: signing and notarizing stay
+# on the maintainer's Mac and in release-*.yml, run by hand. No secrets, nothing uploaded.
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+  # Run it again by hand when GitHub itself failed to start the jobs.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run still going.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest is Apple silicon; Windows and Linux are x64 (the Linux test VM is arm64, so this is where
+        # linux-x64 is checked before a release).
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # Only the package step needs Electron itself, and electron-builder fetches it into its own cache.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # Unsigned: no certificate is looked for, on any system.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.3
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Type-check
+        run: bun run typecheck
+
+      - name: Build
+        run: bun run build
+
+      - name: Test
+        run: bun run test
+
+      # The app folder electron-builder makes for this system from electron-builder.yml (icons, resources, the
+      # files list), unsigned and not notarized. Release installers (DMG, NSIS, AppImage, .deb) stay in release-*.yml.
+      - name: Package (unsigned folder)
+        shell: bash
+        run: |
+          set -e
+          case "$RUNNER_OS" in
+            macOS) npx electron-builder --mac dir --arm64 -c.mac.notarize=false --publish never ;;
+            Windows) npx electron-builder --win dir --x64 --publish never ;;
+            Linux) npx electron-builder --linux dir --x64 --publish never ;;
+          esac
+          ls dist
+          case "$RUNNER_OS" in
+            macOS) test -x dist/mac-arm64/DBCatz.app/Contents/MacOS/DBCatz ;;
+            Windows) test -f dist/win-unpacked/DBCatz.exe ;;
+            Linux) test -x dist/linux-unpacked/dbcatz ;;
+          esac
