@@ -4,7 +4,7 @@ import { systemVersion } from './platform';
 import { join } from 'node:path';
 import { API_METHODS, type DbCatzApi } from '@shared/types';
 import { DbViewerManager } from './dbviewer/manager';
-import { applyMenu, appMenuPopup, menuKey, menuShortcuts, openViewer, setUpdateLabel, showViewer, tableMenu, viewerWindow } from './dbviewer/window';
+import { applyMenu, appMenuPopup, menuKey, menuShortcuts, openViewer, setQuitHandler, setUpdateLabel, showViewer, tableMenu, viewerWindow } from './dbviewer/window';
 import { AppServices } from './devcatz';
 import { AskAi } from './ai';
 import { applySettings, migrateToShared, setAiKey, setSettings, settings, startSupportClock } from './settings';
@@ -123,8 +123,22 @@ app.on('activate', () => openViewer(null));
 /** True while the AppImage install window is the only window (closing it for "Just run it" must not quit). */
 let offeringInstall = false;
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !offeringInstall) app.quit();
+  if (process.platform !== 'darwin' && !offeringInstall) void userQuit();
 });
+
+/**
+ * The user quits from DBCatz itself (Exit, Ctrl+Q, the last window closed): a downloaded Linux .deb update installs
+ * first (one password). Never from 'before-quit': Electron turns a SIGTERM (logout, shutdown, pkill) into one on Linux,
+ * and no one is there for the prompt (found by the DialCatz session, 2026-11-30).
+ */
+let userQuitting = false;
+async function userQuit(): Promise<void> {
+  if (userQuitting) return;
+  userQuitting = true;
+  await updater.installOnQuitDeb();
+  app.quit();
+}
+setQuitHandler(() => void userQuit());
 app.on('before-quit', () => {
   mcatzp?.quit();
   void viewer.closeAll();
@@ -169,7 +183,18 @@ function api(): DbCatzApi {
     updateDownload: async () => updater.download(),
     updateCancel: async () => updater.cancel(),
     updateSkip: async (version) => updater.skip(version),
-    updateInstall: async (now) => updater.install(now),
+    updateInstall: async (now) => {
+      // Linux .deb: installed first (one password, waits for another package manager), so a cancel or a refusal leaves
+      // DBCatz as it was; then it closes its connections and starts again on the new version.
+      if (now && (await updater.installDeb())) {
+        mcatzp?.quit();
+        await Promise.race([viewer.closeAll(), new Promise((r) => setTimeout(r, 5000))]);
+        app.relaunch();
+        app.exit(0);
+        return;
+      }
+      updater.install(now);
+    },
     updateConfigure: async (patch) => updater.configure(patch),
     reportPreview: async (kind, message, email, shots) => reporter.preview(kind, message, email, Number(shots) || 0),
     reportSend: (kind, message, email, shots) => reporter.feedback(kind, message, email, Array.isArray(shots) ? shots : []),

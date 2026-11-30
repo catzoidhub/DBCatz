@@ -193,6 +193,11 @@ export function closeViewer(): void {
 
 const item = (label: string, command: ViewerCommand, accelerator?: string, extra: Partial<MenuItemConstructorOptions> = {}): MenuItemConstructorOptions => ({ label, accelerator, click: () => send(command), ...extra });
 const sep: MenuItemConstructorOptions = { type: 'separator' };
+/** Exit (Windows / Linux): DBCatz's own quit, so a downloaded Linux .deb update can install first (index.ts userQuit). */
+let quitHandler: () => void = () => app.quit();
+export function setQuitHandler(f: () => void): void {
+  quitHandler = f;
+}
 
 function viewerMenu(): MenuItemConstructorOptions[] {
   // Windows / Linux have no app menu: Settings… and Exit end File, the update item and About end Help (as DialCatz
@@ -218,7 +223,7 @@ function viewerMenu(): MenuItemConstructorOptions[] {
         item('Export…', 'export', 'CmdOrCtrl+E'),
         item('Import…', 'import', 'CmdOrCtrl+I'),
         item('Backup as .tar.gz…', 'backup', 'CmdOrCtrl+Shift+B'),
-        ...(overlay ? [sep, item('Settings…', 'settings', 'CmdOrCtrl+,'), sep, { role: 'quit', label: 'Exit' } as MenuItemConstructorOptions] : []),
+        ...(overlay ? [sep, item('Settings…', 'settings', 'CmdOrCtrl+,'), sep, { label: 'Exit', accelerator: 'CmdOrCtrl+Q', click: () => quitHandler() } as MenuItemConstructorOptions] : []),
       ],
     },
     {

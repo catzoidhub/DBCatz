@@ -5,6 +5,9 @@ import type { DvReleaseNotes, DvUpdateChannel, DvUpdateSettings, DvUpdateState }
 import { store } from './store';
 import { siteBase } from './shared';
 import { platformId } from './companion';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runAsRootLinux, shq } from './linuxadmin';
 
 /**
  * In-app updates (Catzoid family TODO #54) with electron-updater. The feed is the Catzoid site's
@@ -13,6 +16,16 @@ import { platformId } from './companion';
  * Update now; a downloaded update installs on Restart now or when DBCatz quits. Squirrel.Mac checks the Developer ID
  * signature before it swaps the app.
  */
+
+/** Linux: the package electron-builder built this copy as ('deb' …, its resources/package-type); null for an AppImage. */
+function linuxPackageType(): string | null {
+  if (process.platform !== 'linux' || process.env.APPIMAGE) return null;
+  try {
+    return readFileSync(join(process.resourcesPath, 'package-type'), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 const KEY = 'updates';
 const FIRST_CHECK = 30_000;
@@ -72,7 +85,9 @@ export class Updater {
     const s = stored();
     this.state = { status: 'idle', current: app.getVersion(), lastChecked: s.lastChecked, settings: this.settings(), downloadUrl: '', notesUrl: `${siteBase()}/dbcatz/download#versions` };
     autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
+    // A Linux .deb installs on quit through installOnQuitDeb (one password, waits for the dpkg lock), never through
+    // electron-updater's dpkg -i.
+    autoUpdater.autoInstallOnAppQuit = linuxPackageType() !== 'deb';
     autoUpdater.logger = null;
     autoUpdater.on('download-progress', (p: ProgressInfo) =>
       this.set({ status: 'downloading', progress: { percent: p.percent, transferred: p.transferred, total: p.total, bytesPerSecond: p.bytesPerSecond } }),
@@ -262,6 +277,44 @@ export class Updater {
     save({ skipped: version });
     this.set({ status: 'idle' });
     return this.get();
+  }
+
+  /**
+   * Linux .deb (as DevCatz c8b9871): installs the downloaded package before anything stops, with one password
+   * (polkit) — apt-get waits up to 3 minutes for another package manager instead of failing. electron-updater's own
+   * route runs `dpkg -i`, which fails at once while Ubuntu's apt-daily holds the lock (right after a boot), asks for the
+   * password a second time for `apt-get install -f`, and leaves the app half quit. False for every other build (the
+   * caller uses install). Throws when cancelled or refused: nothing has stopped then.
+   */
+  installDeb(): Promise<boolean> {
+    // A second Restart click while the password dialog is open waits for the same install.
+    this.debInstall ??= this.runDebInstall().finally(() => (this.debInstall = null));
+    return this.debInstall;
+  }
+  private debInstall: Promise<boolean> | null = null;
+
+  private async runDebInstall(): Promise<boolean> {
+    if (linuxPackageType() !== 'deb' || this.state.status !== 'downloaded') return false;
+    const file = (autoUpdater as unknown as { installerPath?: string | null }).installerPath;
+    if (!file) throw new Error('The downloaded update is gone: download it again.');
+    const r = await runAsRootLinux(`apt-get install -y --allow-downgrades ${shq(file)}`);
+    if (r.ok) return true;
+    if (r.cancelled) throw new Error('Cancelled');
+    if (/Could not get lock|lock-frontend|is held by process/i.test(r.message)) {
+      throw new Error('Another program is still installing software (Software Updater, automatic updates). Try again when it has finished.');
+    }
+    const line = r.message.split('\n').filter((l) => /^E:/.test(l)).pop() ?? r.message.split('\n').pop() ?? '';
+    throw new Error(`The update could not be installed: ${line.replace(/^E:\s*/, '')}`);
+  }
+
+  /**
+   * Linux .deb, a downloaded update and the user quitting from DBCatz itself (Exit, Ctrl+Q, closing the window): installs
+   * it with the same one-password route as Restart now. Never on a system shutdown or a SIGTERM (no one is there for the
+   * prompt). Quiet on a cancel or a failure: the update stays downloaded and What's New offers it again.
+   */
+  async installOnQuitDeb(): Promise<void> {
+    if (linuxPackageType() !== 'deb' || this.state.status !== 'downloaded') return;
+    await this.installDeb().catch((e) => console.error('install on quit:', (e as Error).message));
   }
 
   install(now: boolean): void {
