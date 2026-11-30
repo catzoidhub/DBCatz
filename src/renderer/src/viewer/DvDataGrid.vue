@@ -11,6 +11,7 @@ import DvJsonViewer from './DvJsonViewer.vue';
 import { editorFor } from './coltypes';
 import { confirmProdWrite, fmtMs, fmtNum, isDoc, isReadOnly, logActivity, words } from './viewer';
 import CatMood from './CatMood.vue';
+import { useVirtualRows } from './virtual';
 
 /**
  * A table's rows: paged, sortable by column, filtered with a WHERE clause (a
@@ -25,8 +26,8 @@ import CatMood from './CatMood.vue';
  * its saved filters. A foreign-key value carries a link to the row it points
  * at: the referenced table opens filtered to it (`follow`), with a way back.
  */
-const props = defineProps<{ conn: DvConnection; db: string; table: string; preset?: DvRows | null; initialWhere?: string; back?: string | null }>();
-const emit = defineEmits<{ rerun: []; follow: [target: { table: string; where: string; from: string }]; back: [] }>();
+const props = defineProps<{ conn: DvConnection; db: string; table: string; preset?: DvRows | null; initialWhere?: string; back?: string | null; popout?: boolean }>();
+const emit = defineEmits<{ rerun: []; follow: [target: { table: string; where: string; from: string }]; back: []; popout: [] }>();
 const W = words(props.conn.engine);
 const doc = isDoc(props.conn.engine);
 const PAGE = 200;
@@ -40,6 +41,9 @@ const structure = ref<DvStructure | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const selected = ref<Set<number>>(new Set());
+/** A query result of thousands of rows (`preset`, up to 50,000) draws only the rows on screen (TODO §23). */
+const scroller = ref<HTMLElement | null>(null);
+const virt = useVirtualRows(computed(() => result.value?.rows.length ?? 0), scroller);
 const editing = ref<{ row: number; col: number; value: string | null } | null>(null);
 /** The New row form is open. */
 const inserting = ref(false);
@@ -436,6 +440,7 @@ function display(v: unknown, col: string): string {
         </div>
       </form>
       <span v-else class="min-w-0 flex-1 truncate text-xs opacity-60">Rows of <span class="font-mono">{{ table }}</span> — editable like the Data tab; rerun the query to refresh.</span>
+      <button v-if="popout" class="btn btn-ghost btn-sm" title="Open this result in a window of its own (full screen, another display)" @click="emit('popout')">Open in a window</button>
       <span class="w-px self-stretch bg-base-300/60" />
       <button class="btn btn-sm" :title="readOnly ? 'Read-only connection' : `Insert row (${keyLabel('mod+shift+I')})`" :disabled="!!inserting || readOnly" @click="startInsert">+ {{ W.row }}</button>
       <button class="btn btn-sm" :class="{ 'btn-error btn-soft': selected.size }" :title="`Delete selected rows (${keyLabel('mod+⌫')})`" :disabled="!selected.size" @click="deleteSelected">Delete{{ selected.size ? ` ${selected.size}` : '' }}</button>
@@ -448,7 +453,7 @@ function display(v: unknown, col: string): string {
     <div v-if="error" class="m-4 alert alert-error alert-soft text-sm"><CatMood mood="error" class="size-7 shrink-0 -my-0.5" /><span class="font-mono text-xs">{{ error }}</span></div>
 
     <!-- Grid -->
-    <div v-else class="min-h-0 flex-1 overflow-auto" @keydown.esc="cancelEdit" @scroll="editing && cancelEdit()">
+    <div v-else ref="scroller" class="min-h-0 flex-1 overflow-auto" @keydown.esc="cancelEdit" @scroll="editing && cancelEdit()">
       <table v-if="result" class="dv-grid">
         <thead>
           <tr>
@@ -479,7 +484,9 @@ function display(v: unknown, col: string): string {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, ri) in result.rows" :key="ri" :class="{ 'is-selected': selected.has(ri) }">
+          <tr v-if="virt.on.value" aria-hidden="true"><td :colspan="view.length + 1" class="!border-0 !p-0" :style="{ height: `${virt.padTop.value}px` }" /></tr>
+          <template v-for="ri in virt.indexes.value" :key="ri">
+          <tr v-for="row in [result.rows[ri]]" :key="ri" data-vrow :class="{ 'is-selected': selected.has(ri) }">
             <td class="dv-rownum" @click="toggleRow(ri, $event)">{{ page * PAGE + ri + 1 }}</td>
             <td
               v-for="ci in view"
@@ -508,6 +515,8 @@ function display(v: unknown, col: string): string {
               >{ }</button>
             </td>
           </tr>
+          </template>
+          <tr v-if="virt.on.value" aria-hidden="true"><td :colspan="view.length + 1" class="!border-0 !p-0" :style="{ height: `${virt.padBottom.value}px` }" /></tr>
           <tr v-if="!result.rows.length">
             <td :colspan="result.columns.length + 1" class="py-10 text-center text-sm opacity-50">{{ where ? 'No rows match the filter.' : `No ${W.rows} yet — add one with + ${W.row}.` }}</td>
           </tr>

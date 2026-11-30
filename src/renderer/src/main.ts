@@ -1,5 +1,6 @@
 import { createApp } from 'vue';
 import DbCatzApp from './viewer/DbCatzApp.vue';
+import DvResultApp from './viewer/DvResultApp.vue';
 import './assets/main.css';
 import { currentOS } from '@shared/platform';
 
@@ -17,4 +18,6 @@ for (const type of ['dragover', 'drop'] as const)
 // The window opens at #viewer=<connection id>[&db=<database>][&table=…&col=…&val=…] (empty: the Connections tab).
 const h = new URLSearchParams(location.hash.replace(/^#/, ''));
 const opt = (k: string) => h.get(k) ?? undefined;
-createApp(DbCatzApp, { connId: h.get('viewer') ?? '', db: h.get('db') ?? '', table: opt('table'), col: opt('col'), val: opt('val') }).mount('#app');
+// A query result in a window of its own: #result=<id> (Open in a window).
+if (h.get('result')) createApp(DvResultApp, { id: h.get('result')! }).mount('#app');
+else createApp(DbCatzApp, { connId: h.get('viewer') ?? '', db: h.get('db') ?? '', table: opt('table'), col: opt('col'), val: opt('val') }).mount('#app');

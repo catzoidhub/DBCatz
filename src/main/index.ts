@@ -4,7 +4,7 @@ import { systemVersion } from './platform';
 import { join } from 'node:path';
 import { API_METHODS, type DbCatzApi } from '@shared/types';
 import { DbViewerManager } from './dbviewer/manager';
-import { applyMenu, appMenuPopup, menuKey, menuShortcuts, openViewer, setQuitHandler, setUpdateLabel, showViewer, tableMenu, viewerWindow } from './dbviewer/window';
+import { applyMenu, appMenuPopup, menuKey, menuShortcuts, openResultWindow, openViewer, resultSpec, setQuitHandler, setUpdateLabel, showViewer, tableMenu, viewerWindow } from './dbviewer/window';
 import { AppServices } from './devcatz';
 import { AskAi } from './ai';
 import { applySettings, migrateToShared, setAiKey, setSettings, settings, startSupportClock } from './settings';
@@ -317,6 +317,8 @@ function api(): DbCatzApi {
     },
     ...viewer.routes(),
     dvOpen: async (connId, database) => openViewer(connId, database),
+    dvResultWindow: async (spec) => openResultWindow(spec),
+    dvResultGet: async (id) => resultSpec(String(id)),
     dvPickSqlite: async () => {
       const r = await openDialog({ title: 'SQLite database file or folder', properties: ['openFile', 'openDirectory'], filters: [{ name: 'SQLite', extensions: ['sqlite', 'sqlite3', 'db', 'db3', 's3db'] }] });
       return r.canceled ? null : r.filePaths[0];

@@ -17,6 +17,7 @@ import { askWrite, fmtMs, fmtNum, formatSql, history, historyKey, isKv, isProd, 
 import { statementKind } from '@shared/dbsafety';
 import { splitStatements as splitSqlStatements } from '@shared/sqlsplit';
 import CatMood from './CatMood.vue';
+import { useVirtualRows } from './virtual';
 
 /**
  * The query editor: several editor tabs with syntax colours, ⌘⏎ runs the
@@ -211,6 +212,14 @@ let seq = 1;
 const editors = ref<Editor[]>([{ id: seq, text: '', results: [], running: false, shown: 0, savedId: null, savedName: null, editable: [], ai: newThread() }]);
 const current = ref(seq);
 const ed = computed(() => editors.value.find((x) => x.id === current.value)!);
+/** The read-only result table in view draws only its rows on screen (TODO §23); the editable grid does the same itself. */
+const plainScroller = ref<HTMLElement | null>(null);
+const plainResult = computed(() => {
+  const e = ed.value;
+  const r = e?.results[e.shown];
+  return r && !r.error && r.columns.length && !e.editable[e.shown] ? r : null;
+});
+const plainVirtual = useVirtualRows(computed(() => plainResult.value?.rows.length ?? 0), plainScroller);
 const code = ref<InstanceType<typeof DvCodeEditor> | null>(null);
 const side = ref<'tables' | 'history' | 'saved'>('tables');
 const hist = computed(() => history.get(historyKey(props.conn.id, props.db)) ?? []);
@@ -503,6 +512,10 @@ async function deleteSaved() {
 function useHistory(t: string) {
   ed.value.text = t;
 }
+/** The result in a window of its own (user, 2026-11-30): editable there too when it is one table's rows. */
+function popOut(r: DvResult, table: string | null) {
+  void attempt(() => api.dvResultWindow({ connId: props.conn.id, connName: props.conn.name, db: props.db, table, result: JSON.parse(JSON.stringify(r)) as DvResult }));
+}
 async function copyResult(r: DvResult, as: 'csv' | 'json') {
   const text = as === 'csv' ? [r.columns.join(','), ...r.rows.map((row) => row.map((v) => (v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(','))].join('\n') : JSON.stringify(r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]]))), null, 2);
   await navigator.clipboard.writeText(text);
@@ -623,15 +636,17 @@ const label = (x: Editor, i: number) => x.savedName ?? `${W.query === 'SQL' ? 'Q
                 </div>
                 <div v-else-if="!r.columns.length" class="m-3 alert alert-success alert-soft text-sm"><CatMood mood="success" class="size-7 shrink-0 -my-0.5" />{{ r.affected === null ? 'Done' : `${fmtNum(r.affected)} ${r.affected === 1 ? W.row : W.rows} affected` }} · {{ fmtMs(r.ms) }}</div>
                 <template v-else-if="ed.editable[i]">
-                  <div v-if="presets[`${ed.id}:${i}`]" class="flex min-h-0 flex-1 flex-col"><DvDataGrid :conn="conn" :db="db" :table="ed.editable[i]!" :preset="presets[`${ed.id}:${i}`]" @rerun="rerun" /></div>
+                  <div v-if="presets[`${ed.id}:${i}`]" class="flex min-h-0 flex-1 flex-col"><DvDataGrid :conn="conn" :db="db" :table="ed.editable[i]!" :preset="presets[`${ed.id}:${i}`]" popout @rerun="rerun" @popout="popOut(r, ed.editable[i] ?? null)" /></div>
                   <div v-else class="grid flex-1 place-items-center opacity-60" @vue:mounted="ensurePreset(i)"><span class="loading loading-spinner loading-sm" /></div>
                 </template>
                 <template v-else>
-                  <div class="min-h-0 flex-1 overflow-auto">
+                  <div :ref="(el) => (plainScroller = el as HTMLElement | null)" class="min-h-0 flex-1 overflow-auto">
                     <table class="dv-grid">
                       <thead><tr><th class="dv-rownum">#</th><th v-for="c in r.columns" :key="c">{{ c }}</th></tr></thead>
                       <tbody>
-                        <tr v-for="(row, ri) in r.rows" :key="ri" :class="{ 'cursor-pointer hover:bg-base-200/60': isKv(e), 'bg-primary/10': reply?.result === r && reply.index === ri }" :title="isKv(e) ? 'Open the value (Formatted / Raw)' : undefined" @click="isKv(e) && (reply = { result: r, index: ri })"><td class="dv-rownum">{{ ri + 1 }}</td><td v-for="(v, ci) in row" :key="ci" :class="{ 'is-null': v === null }"><span v-if="isKv(e) && isStructured(v)" class="mr-1.5 rounded bg-primary/15 px-1 font-sans text-[10px] font-semibold text-primary">{}</span>{{ v === null ? 'NULL' : String(v).length > 200 ? `${String(v).slice(0, 200)}…` : v }}</td></tr>
+                        <tr v-if="plainVirtual.on.value" aria-hidden="true"><td :colspan="r.columns.length + 1" class="!border-0 !p-0" :style="{ height: `${plainVirtual.padTop.value}px` }" /></tr>
+                        <tr v-for="ri in plainVirtual.indexes.value" :key="ri" data-vrow :class="{ 'cursor-pointer hover:bg-base-200/60': isKv(e), 'bg-primary/10': reply?.result === r && reply.index === ri }" :title="isKv(e) ? 'Open the value (Formatted / Raw)' : undefined" @click="isKv(e) && (reply = { result: r, index: ri })"><td class="dv-rownum">{{ ri + 1 }}</td><td v-for="(v, ci) in r.rows[ri]" :key="ci" :class="{ 'is-null': v === null }"><span v-if="isKv(e) && isStructured(v)" class="mr-1.5 rounded bg-primary/15 px-1 font-sans text-[10px] font-semibold text-primary">{}</span>{{ v === null ? 'NULL' : String(v).length > 200 ? `${String(v).slice(0, 200)}…` : v }}</td></tr>
+                        <tr v-if="plainVirtual.on.value" aria-hidden="true"><td :colspan="r.columns.length + 1" class="!border-0 !p-0" :style="{ height: `${plainVirtual.padBottom.value}px` }" /></tr>
                         <tr v-if="!r.rows.length"><td :colspan="r.columns.length + 1" class="py-6 text-center text-xs opacity-50">No rows.</td></tr>
                       </tbody>
                     </table>
@@ -640,6 +655,7 @@ const label = (x: Editor, i: number) => x.savedName ?? `${W.query === 'SQL' ? 'Q
                     <span>{{ fmtNum(r.rows.length) }} {{ r.rows.length === 1 ? W.row : W.rows }}{{ r.more ? ` (first ${fmtNum(r.rows.length)})` : '' }} · {{ fmtMs(r.ms) }}</span>
                     <span v-if="isSql(e)" class="opacity-70">· read-only (joins, aggregates or no primary key in the result)</span>
                     <span class="flex-1" />
+                    <button class="btn btn-ghost btn-xs" title="Open this result in a window of its own (full screen, another display)" @click="popOut(r, null)">Open in a window</button>
                     <button class="btn btn-ghost btn-xs" @click="copyResult(r, 'csv')">Copy CSV</button>
                     <button class="btn btn-ghost btn-xs" @click="copyResult(r, 'json')">Copy JSON</button>
                   </div>

@@ -2,6 +2,7 @@ import { app, BrowserWindow, Menu, nativeTheme, screen, type MenuItemConstructor
 import { join } from 'node:path';
 import { isLinux, isWin } from '../platform';
 import { store } from '../store';
+import type { DvResultWindowSpec } from '@shared/types';
 
 /** Windows and Linux: no menu bar, the system buttons drawn over the tab strip (titleBarOverlay), the ☰ menu. */
 const overlay = isWin || isLinux;
@@ -186,6 +187,36 @@ export function openViewer(connId: string | null, db?: string, target: ViewerTar
 }
 
 export const viewerWindow = () => (win && !win.isDestroyed() ? win : null);
+
+/**
+ * Query results in windows of their own (user, 2026-11-30): a big result is easier to read on its own, full screen or on
+ * a second display. Each window gets its spec once through `#result=<id>`; the rows stay in main only while it is open.
+ */
+const results = new Map<string, DvResultWindowSpec>();
+let resultSeq = 0;
+export const resultSpec = (id: string): DvResultWindowSpec | null => results.get(id) ?? null;
+export function openResultWindow(spec: DvResultWindowSpec): void {
+  const id = `r${++resultSeq}`;
+  results.set(id, spec);
+  const near = viewerWindow()?.getBounds();
+  const w = new BrowserWindow({
+    width: Math.max(900, Math.round((near?.width ?? 1240) * 0.9)),
+    height: Math.max(560, Math.round((near?.height ?? 780) * 0.85)),
+    minWidth: 600,
+    minHeight: 360,
+    title: `${spec.connName} · ${spec.db} — query result`,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1d1f24' : '#f6f7f9',
+    fullscreenable: true,
+    show: false,
+    webPreferences: { preload, sandbox: false, contextIsolation: true },
+  });
+  // Windows / Linux: no menu bar on it (the app's menu belongs to the main window).
+  if (overlay) w.removeMenu();
+  w.once('ready-to-show', () => w.show());
+  w.on('closed', () => results.delete(id));
+  if (process.env.ELECTRON_RENDERER_URL) void w.loadURL(`${process.env.ELECTRON_RENDERER_URL}#result=${id}`);
+  else void w.loadFile(join(__dirname, '../renderer/index.html'), { hash: `result=${id}` });
+}
 
 export function closeViewer(): void {
   if (win && !win.isDestroyed()) win.close();

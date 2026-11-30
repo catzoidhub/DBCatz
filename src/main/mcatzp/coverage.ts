@@ -58,6 +58,8 @@ export const MCATZP_COVERAGE = {
   dvSetDbPrefs: 'tool: star_database',
   dvDisconnect: 'tool: disconnect',
   dvOpen: 'tool: open_in_window',
+  dvResultWindow: 'not a tool',
+  dvResultGet: 'not a tool',
   openInDevCatz: 'tool: open_in_service_app',
   openInDoCatz: 'tool: open_in_service_app',
   dvSaveConnection: 'tool: add_connection (new, plain, no password; editing could lift Read-only, so it stays in the window)',
