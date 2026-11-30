@@ -138,7 +138,8 @@ export interface PgTool {
 const exe = (name: string) => (isWin ? `${name}.exe` : name);
 const subdirs = (dir: string) => {
   try {
-    return readdirSync(dir).map((d) => join(dir, d));
+    // Sorted: Linux lists a folder in no fixed order, and the first matching tool wins (DialCatz's CI, 2026-11-30).
+    return readdirSync(dir).sort().map((d) => join(dir, d));
   } catch {
     return [];
   }

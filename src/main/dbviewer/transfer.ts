@@ -375,7 +375,7 @@ export async function backupTo(d: Driver, path: string, databases: string[], pro
     }
     await writeFile(join(dir, 'dbcatz.json'), JSON.stringify({ engine: d.engine, databases, created: new Date().toISOString(), version: 1 }, null, 2));
     progress('Packing', databases.length, databases.length + 1);
-    await tar.create({ gzip: true, file: path, cwd: dir, portable: true }, readdirSync(dir));
+    await tar.create({ gzip: true, file: path, cwd: dir, portable: true }, readdirSync(dir).sort());
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -386,7 +386,8 @@ async function importBackup(d: Driver, path: string, progress: Progress): Promis
   const dir = mkdtempSync(join(tmpdir(), 'dbcatz-'));
   try {
     await tar.extract({ file: path, cwd: dir });
-    const files = readdirSync(dir).filter((f) => /\.(sql|ndjson|redis)$/i.test(f));
+    // In name order on every system (Linux lists a folder in no fixed order): the job and its result say them in this order.
+    const files = readdirSync(dir).filter((f) => /\.(sql|ndjson|redis)$/i.test(f)).sort();
     if (!files.length) throw new Error('No .sql / .ndjson / .redis files in the archive');
     const existing = await d.databases();
     let i = 0;

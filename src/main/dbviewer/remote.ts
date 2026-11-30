@@ -100,7 +100,7 @@ export function openTunnel(ssh: DvSsh, secret: string, dstHost: string, dstPort:
 export function sshKeys(): string[] {
   const dir = join(homedir(), '.ssh');
   try {
-    const files = readdirSync(dir);
+    const files = readdirSync(dir).sort();
     return files.filter((f) => !f.endsWith('.pub') && (files.includes(`${f}.pub`) || /^id_/.test(f)) && !/^(known_hosts|config|authorized_keys)/.test(f)).map((f) => (process.platform === 'win32' ? join(dir, f) : `~/.ssh/${f}`));
   } catch {
     return [];
