@@ -359,8 +359,43 @@ function flatten(r: Resp, depth = 0): unknown[] {
 // ------------------------------------------------------------------ Documents (shared)
 
 /** Flattens documents to a grid: a column per top-level field in order of first appearance. */
+/**
+ * Elasticsearch aggregations as rows: a bucket aggregation gives one row per bucket (its key, doc_count and the value of
+ * each metric under it; deeper buckets as JSON), a metric gives one row with its value. Several top-level aggregations
+ * share the grid, the first column naming which one a row belongs to.
+ */
+export function aggregationGrid(aggs: Record<string, unknown>): QueryResult {
+  const rows: Record<string, unknown>[] = [];
+  const metric = (v: unknown): unknown => {
+    const o = v as Record<string, unknown> | null;
+    if (!o || typeof o !== 'object') return v;
+    if ('value_as_string' in o) return o.value_as_string;
+    if ('value' in o) return o.value;
+    if (Array.isArray(o.buckets)) return JSON.stringify(o.buckets);
+    return JSON.stringify(o);
+  };
+  for (const [name, raw] of Object.entries(aggs)) {
+    const a = raw as Record<string, unknown>;
+    const buckets: Record<string, unknown>[] | null = Array.isArray(a?.buckets) ? (a.buckets as Record<string, unknown>[]) : a?.buckets && typeof a.buckets === 'object' ? Object.entries(a.buckets as Record<string, Record<string, unknown>>).map(([key, b]): Record<string, unknown> => ({ key, ...b })) : null;
+    if (!buckets) {
+      rows.push({ aggregation: name, value: metric(a) });
+      continue;
+    }
+    for (const b of buckets) {
+      const row: Record<string, unknown> = { aggregation: name, key: b.key_as_string ?? b.key, doc_count: b.doc_count };
+      for (const [k, v] of Object.entries(b)) if (!['key', 'key_as_string', 'doc_count'].includes(k)) row[k] = metric(v);
+      rows.push(row);
+    }
+  }
+  const columns: string[] = [];
+  for (const r of rows) for (const k of Object.keys(r)) if (!columns.includes(k)) columns.push(k);
+  if (Object.keys(aggs).length === 1) columns.shift();
+  return { columns, rows: rows.map((r) => columns.map((c) => (r[c] === undefined ? null : cell(r[c])))), affected: null };
+}
+
 export function documentGrid(docs: Record<string, unknown>[], idField = '_id'): { columns: string[]; rows: unknown[][] } {
-  const columns: string[] = [idField];
+  // The id first when the documents have one; an aggregate that $project-ed it away gets no empty _id column.
+  const columns: string[] = !docs.length || docs.some((d) => idField in d) ? [idField] : [];
   for (const d of docs) for (const k of Object.keys(d)) if (!columns.includes(k)) columns.push(k);
   const rows = docs.map((d) => columns.map((c) => docCell(d[c])));
   return { columns, rows };
@@ -813,6 +848,8 @@ export class EsDriver implements Driver {
     const body = m[3].trim() ? relaxedJson(m[3]) : undefined;
     const r = await this.http(m[1].toUpperCase(), m[2], body);
     if (typeof r === 'string') return { columns: ['response'], rows: r.split('\n').filter(Boolean).map((l) => [l]), affected: null };
+    // "size": 0 with aggregations (an average per category …): the buckets are the answer, not the empty hits.
+    if (r?.aggregations && !r.hits?.hits?.length) return aggregationGrid(r.aggregations as Record<string, unknown>);
     if (r?.hits?.hits) return { ...documentGrid(this.hits(r)), affected: null };
     if (Array.isArray(r)) return { ...documentGrid(r as Record<string, unknown>[], Object.keys(r[0] ?? { index: 1 })[0]), affected: null };
     return single(r ?? {});
