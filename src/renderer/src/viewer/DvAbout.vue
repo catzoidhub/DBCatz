@@ -165,7 +165,7 @@ function copyDetails() {
     <div class="card-body flex-row items-center gap-3">
       <div class="min-w-0 flex-1">
         <h2 class="font-semibold">Uninstall DBCatz</h2>
-        <p class="text-xs opacity-60">Removes DBCatz, its saved connections and its {{ words.secretStore }} items from {{ words.thisComputer }}. Exports and backups stay.</p>
+        <p class="text-xs opacity-60">Removes DBCatz, its saved connections and the secrets it keeps {{ words.inSecretStore }} from {{ words.thisComputer }}. Exports and backups stay.</p>
       </div>
       <button class="btn btn-sm btn-outline btn-error shrink-0" @click="uninstalling = true">Uninstall…</button>
     </div>

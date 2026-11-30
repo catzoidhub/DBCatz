@@ -101,7 +101,7 @@ const sections = computed<Section[]>(() => {
   const doc = rest.filter((x) => x.serviceApp === 'DoCatz');
   if (devcatzApp.value || dev.length) out.push({ key: 'svc', title: 'DevCatz services', items: dev, collapsed: c('svc'), empty: filter.value ? 'Nothing matches' : 'No database service yet. Create one on DevCatz’s Database page.' });
   if (docatzApp.value || doc.length) out.push({ key: 'doc', title: 'DoCatz services', items: doc, collapsed: c('doc'), empty: filter.value ? 'Nothing matches' : 'No database container yet. Start a project with PostgreSQL, MySQL, Redis, MongoDB … in DoCatz.' });
-  out.push({ key: 'saved', title: 'Saved connections', items: rest.filter((x) => !x.serviceId), collapsed: c('saved'), empty: filter.value ? 'Nothing matches' : `Connections you set up are kept here; secrets are encrypted with the ${words.secretStoreFull}.` });
+  out.push({ key: 'saved', title: 'Saved connections', items: rest.filter((x) => !x.serviceId), collapsed: c('saved'), empty: filter.value ? 'Nothing matches' : `Connections you set up are kept here; secrets are encrypted ${words.withSecretStoreFull}.` });
   return withOffers();
 });
 function toggleSection(sec: Section) {
@@ -843,7 +843,7 @@ async function keep(c: DvConnection) {
           <button type="button" class="btn btn-sm" :disabled="busy === 'save' || busy === 'connect'" @click="save(false)"><span v-if="busy === 'save'" class="loading loading-spinner loading-xs" />Save</button>
           <button class="btn btn-primary btn-sm" :disabled="busy === 'save' || busy === 'connect'"><span v-if="busy === 'connect'" class="loading loading-spinner loading-xs" />{{ editing ? 'Save & connect' : 'Connect' }}</button>
         </div>
-        <p v-if="editing || setup === 'manual'" class="mt-3 text-[11px] opacity-45">Kept in DBCatz’s settings on {{ words.thisComputer }}; passwords, passphrases, AWS keys and Vault tokens are encrypted with the {{ words.secretStoreFull }}.</p>
+        <p v-if="editing || setup === 'manual'" class="mt-3 text-[11px] opacity-45">Kept in DBCatz’s settings on {{ words.thisComputer }}; passwords, passphrases, AWS keys and Vault tokens are encrypted {{ words.withSecretStoreFull }}.</p>
       </form>
     </div>
 

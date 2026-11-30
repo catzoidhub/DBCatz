@@ -26,6 +26,13 @@ export function wordsFor(os: OS) {
     secretStore: mac ? 'Keychain' : win ? "Windows' protected storage (DPAPI)" : 'the system keyring',
     /** Where "the macOS Keychain" is named with its OS. */
     secretStoreFull: mac ? 'macOS Keychain' : win ? "Windows' protected storage (DPAPI)" : 'system keyring',
+    /**
+     * The same with the words a sentence puts in front, so none adds its own "the" (Linux read "in the the system
+     * keyring", Windows "with the Windows' protected storage"): "kept in the Keychain", "encrypted with the macOS Keychain".
+     */
+    inSecretStore: mac ? 'in the Keychain' : win ? "in Windows' protected storage (DPAPI)" : 'in the system keyring',
+    inSecretStoreFull: mac ? 'in the macOS Keychain' : win ? "in Windows' protected storage (DPAPI)" : 'in the system keyring',
+    withSecretStoreFull: mac ? 'with the macOS Keychain' : win ? "with Windows' protected storage (DPAPI)" : 'with the system keyring',
     /** Where the OS's light / dark choice lives. */
     appearanceSettings: mac ? 'System Settings → Appearance' : win ? 'Settings → Personalization → Colors' : 'the system settings',
     /** The home folder as paths are written on this OS (~ on a Mac, %USERPROFILE% on Windows). */

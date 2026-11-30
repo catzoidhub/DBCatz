@@ -223,7 +223,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                 <span class="w-28 shrink-0 pt-1.5">API key</span>
                 <div class="min-w-0 flex-1 space-y-1.5">
                   <div v-if="hasKey && !replacing" class="flex items-center gap-2">
-                    <span class="input input-sm flex min-w-0 flex-1 items-center gap-2 text-xs opacity-80"><span class="status status-success status-xs shrink-0" /><span class="truncate">Saved in the {{ words.secretStoreFull }} (Catzoid AI)</span></span>
+                    <span class="input input-sm flex min-w-0 flex-1 items-center gap-2 text-xs opacity-80"><span class="status status-success status-xs shrink-0" /><span class="truncate">Saved {{ words.inSecretStoreFull }} (Catzoid AI)</span></span>
                     <button class="btn btn-sm" @click="replacing = true">Replace</button>
                     <button class="btn btn-ghost btn-sm text-error" @click="removeKey">Remove</button>
                   </div>
@@ -233,7 +233,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                     <button v-if="replacing" type="button" class="btn btn-ghost btn-sm" @click="replacing = false; keyInput = ''">Cancel</button>
                   </form>
                   <p class="text-xs opacity-60">
-                    Kept only on {{ words.thisComputer }} in the {{ words.secretStore }}, shared with Catzoid apps, never shown again or sent anywhere but {{ info.name }}.
+                    Kept only on {{ words.thisComputer }} {{ words.inSecretStore }}, shared with Catzoid apps, never shown again or sent anywhere but {{ info.name }}.
                     <a v-if="info.keyUrl" class="link" @click="api.openUrl(info.keyUrl)">Get a key</a>
                   </p>
                 </div>
