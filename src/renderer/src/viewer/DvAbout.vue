@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { REPO_URL } from '../support';
 import { buildLabel, currentOS, words } from '@shared/platform';
 import { computed, onMounted, ref } from 'vue';
 import type { AboutInfo } from '@shared/types';
@@ -20,7 +21,7 @@ import SupportCard from './SupportCard.vue';
  * updates have their own tab (DvUpdates.vue), crash reports sit under General → Privacy, as in DialCatz.
  */
 const SLOGAN = 'Curiosity won’t kill this cat.';
-const REPO = 'https://github.com/catzoidhub/DBCatz';
+const REPO = REPO_URL;
 const LICENCE = { name: 'GPL-3.0', url: 'https://www.gnu.org/licenses/gpl-3.0.html' };
 
 const info = ref<AboutInfo | null>(null);

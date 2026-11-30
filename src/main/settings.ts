@@ -44,12 +44,16 @@ function local(): Stored {
 
 const time = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : undefined);
 /** Support Catzoid's corner card (Catzoid #94): only numbers and a switch, dropped when unset. */
-function supportOf(s: Partial<Stored>): Pick<Stored, 'supportSince' | 'supportLater' | 'supportLaterAt' | 'supportOff' | 'supportRating' | 'supportRatingQueued' | 'supportReplySeen'> {
+function supportOf(s: Partial<Stored>): Pick<Stored, 'supportSince' | 'supportLater' | 'supportLaterAt' | 'supportOff' | 'supportRating' | 'supportRatingQueued' | 'supportReplySeen' | 'supportHeard' | 'supportHeardQueued' | 'supportHeardAsked' | 'supportNever'> {
   const later = typeof s.supportLater === 'number' && s.supportLater >= 0 ? Math.min(Math.floor(s.supportLater), 9) : undefined;
   const stars = (n: unknown) => typeof n === 'number' && n >= 1 && n <= 5;
   const text = (t: unknown) => (typeof t === 'string' && t.trim() ? t.slice(0, 1000) : null);
   const r = s.supportRating;
   const q = s.supportRatingQueued;
+  const heard = (h: unknown) => {
+    const x = h as { source?: unknown; detail?: unknown; at?: unknown } | undefined;
+    return x && typeof x.source === 'string' && /^[a-z-]{1,40}$/.test(x.source) ? { source: x.source, detail: typeof x.detail === 'string' && x.detail.trim() ? x.detail.slice(0, 200) : null, at: time(x.at) ?? Date.now() } : undefined;
+  };
   return {
     supportSince: time(s.supportSince),
     supportLater: later,
@@ -69,6 +73,10 @@ function supportOf(s: Partial<Stored>): Pick<Stored, 'supportSince' | 'supportLa
         : undefined,
     supportRatingQueued: q && stars(q.rating) ? { rating: q.rating, text: text(q.text), at: time(q.at) ?? Date.now() } : undefined,
     supportReplySeen: typeof s.supportReplySeen === 'string' && s.supportReplySeen ? s.supportReplySeen.slice(0, 40) : undefined,
+    supportHeard: heard(s.supportHeard),
+    supportHeardQueued: heard(s.supportHeardQueued),
+    supportHeardAsked: s.supportHeardAsked === true ? true : undefined,
+    supportNever: s.supportNever === true ? true : undefined,
   };
 }
 
@@ -76,6 +84,15 @@ function supportOf(s: Partial<Stored>): Pick<Stored, 'supportSince' | 'supportLa
 export function setSupportRating(patch: Partial<Pick<Stored, 'supportRating' | 'supportRatingQueued' | 'supportOff'>>): void {
   const s = stored();
   Object.assign(s, supportOf({ ...s, ...patch }));
+  store.setExtra(KEY, s);
+}
+
+/** "How did you hear about DBCatz?" (Catzoid #101): only the main process writes the answer, or the one waiting to go. */
+export function setSupportHeard(patch: Partial<Pick<Stored, 'supportHeard' | 'supportHeardQueued'>>): void {
+  const s = stored();
+  Object.assign(s, supportOf({ ...s, ...patch }));
+  // supportOf drops what is unset: a cleared answer has to go from the stored object too.
+  for (const k of ['supportHeard', 'supportHeardQueued'] as const) if (k in patch && patch[k] === undefined) delete s[k];
   store.setExtra(KEY, s);
 }
 
@@ -141,7 +158,7 @@ export function setSettings(patch: DbCatzSettingsPatch): DbCatzSettings {
     if (m.changes !== undefined) s.mcatzp.changes = m.changes === true;
     if (m.connections !== undefined) s.mcatzp.connections = ids(m.connections);
   }
-  const sup = supportOf({ ...s, ...(patch.supportLater !== undefined ? { supportLater: patch.supportLater } : {}), ...(patch.supportLaterAt !== undefined ? { supportLaterAt: patch.supportLaterAt } : {}), ...(patch.supportOff !== undefined ? { supportOff: patch.supportOff } : {}), ...(patch.supportReplySeen !== undefined ? { supportReplySeen: patch.supportReplySeen } : {}) });
+  const sup = supportOf({ ...s, ...(patch.supportLater !== undefined ? { supportLater: patch.supportLater } : {}), ...(patch.supportLaterAt !== undefined ? { supportLaterAt: patch.supportLaterAt } : {}), ...(patch.supportOff !== undefined ? { supportOff: patch.supportOff } : {}), ...(patch.supportReplySeen !== undefined ? { supportReplySeen: patch.supportReplySeen } : {}), ...(patch.supportHeardAsked !== undefined ? { supportHeardAsked: patch.supportHeardAsked } : {}), ...(patch.supportNever !== undefined ? { supportNever: patch.supportNever } : {}) });
   Object.assign(s, sup);
   store.setExtra(KEY, s);
   // The theme and the connection are shared with DevCatz; Ask AI on / off is not.

@@ -8,6 +8,7 @@
   <a href="https://catzoid.com/docs">Docs</a> ·
   <a href="https://catzoid.com/community">Community</a>
 </p>
+<p align="center">If DBCatz helps you, a ⭐ on GitHub helps others find it.</p>
 
 A database client for developers on macOS (Apple silicon and Intel), Windows 10 / 11 and Linux: MySQL, MariaDB, PostgreSQL, SQLite, Redis, Valkey, MongoDB and Elasticsearch in one window, a tab per connection — local servers, through SSH, on AWS with IAM, or with credentials from Vault. Production mode asks before every write, read-only stays read-only, big tables stay light, and an optional AI writes the query while you press Run.
 

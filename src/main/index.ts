@@ -10,6 +10,7 @@ import { AskAi } from './ai';
 import { applySettings, migrateToShared, setAiKey, setSettings, settings, startSupportClock } from './settings';
 import { siteBase } from './shared';
 import { Reviews } from './reviews';
+import { HeardFrom } from './heardfrom';
 import * as session from './session';
 import { Updater } from './updater';
 import { Reporter } from './reporter';
@@ -47,6 +48,7 @@ const updater = new Updater();
 const reporter = new Reporter();
 /** Rate DBCatz (Catzoid #96). */
 const reviews = new Reviews();
+const heard = new HeardFrom();
 let mcatzp: Mcatzp;
 let mcatzpUpdate: string | null = null;
 /** Settings' MCatzP badge: asked once a day while the switch is on, and whenever the page or an install has news. */
@@ -160,6 +162,10 @@ function api(): DbCatzApi {
     sessionTabs: async (tabs, active) => session.setTabs(tabs, Number(active)),
     ratingRefresh: async () => reviews.refresh(),
     ratingSend: async (rating, text) => reviews.send(Number(rating), typeof text === 'string' ? text : null),
+    heardSources: async () => heard.sources(),
+    heardSiblings: async () => heard.siblings(),
+    heardPreview: async (source, detail) => JSON.stringify(heard.body(String(source ?? ''), typeof detail === 'string' && detail.trim() ? detail.trim() : null), null, 2),
+    heardSend: async (source, detail) => heard.send(String(source ?? ''), typeof detail === 'string' ? detail : null),
     updateDownload: async () => updater.download(),
     updateCancel: async () => updater.cancel(),
     updateSkip: async (version) => updater.skip(version),
@@ -179,6 +185,7 @@ function api(): DbCatzApi {
       uninstallRun(confirm, shared, async () => {
         updater.stop();
         reviews.stop();
+        heard.stop();
         reporter.stop();
         await viewer.closeAll();
       }),
@@ -377,6 +384,8 @@ app.whenReady().then(async () => {
   updater.start();
   reviews.onChange = () => send('viewer:settings', settings());
   reviews.start();
+  heard.onChange = () => send('viewer:settings', settings());
+  heard.start();
   writeBridge(viewer.connections());
   devcatz.onChange = docatz.onChange = () => {
     viewer.servicesChanged();
