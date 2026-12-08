@@ -112,14 +112,17 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 app.on('second-instance', (_e, argv) => {
   const link = argv.find((a) => a.startsWith('dbcatz://'));
   if (link) handleLink(link);
-  else openViewer(null);
+  // Opened again (Finder, the Dock, a launcher): the window as it was, never back to the Connections tab.
+  else showViewer();
 });
 app.on('open-url', (e, url) => {
   e.preventDefault();
   if (app.isReady()) handleLink(url);
   else app.once('ready', () => handleLink(url));
 });
-app.on('activate', () => openViewer(null));
+// Back from the background (the Dock icon, ⌘-Tab after sleep): the window as it was. openViewer(null) also switched it
+// to the Connections tab every time (user, 2026-12-08); it still opens there when the window had been closed.
+app.on('activate', () => showViewer());
 /** True while the AppImage install window is the only window (closing it for "Just run it" must not quit). */
 let offeringInstall = false;
 app.on('window-all-closed', () => {
@@ -398,7 +401,7 @@ app.whenReady().then(async () => {
     setUpdateLabel(s.status === 'available' || s.status === 'downloaded' ? 'Update Available…' : 'Check for Updates…');
   };
   updater.onOpen = () => {
-    openViewer(null);
+    showViewer();
     send('viewer:updateOpen', null);
   };
   // The window in front opens What's New by itself (Catzoid #97): no notification on top of it.
