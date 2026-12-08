@@ -5,7 +5,7 @@ import type { DbEngine } from './types';
  * PostgreSQL dollar quotes (good enough for the query editor and imports).
  */
 export function splitStatements(sql: string): string[] {
-  return split(sql, false);
+  return split(sql, false).out;
 }
 
 /**
@@ -14,7 +14,24 @@ export function splitStatements(sql: string): string[] {
  * call, so a DELIMITER there could carry a write past them.
  */
 export function splitScript(sql: string): string[] {
-  return split(sql, true);
+  return split(sql, true).out;
+}
+
+/**
+ * A script read in pieces (an import file of any size: a 1.5 GB mysqldump does not fit in one JavaScript string, whose
+ * limit is ~512 MB). Each complete statement comes out as soon as its delimiter is read; the unfinished end waits for
+ * the next piece, and DELIMITER carries over. `script`: the mysql client's rules (splitScript), else splitStatements'.
+ */
+export async function* splitStream(pieces: AsyncIterable<string>, script: boolean): AsyncGenerator<string> {
+  let rest = '';
+  let delimiter = ';';
+  for await (const piece of pieces) {
+    const r = split(rest + piece, script, delimiter, true);
+    rest = r.rest;
+    delimiter = r.delimiter;
+    yield* r.out;
+  }
+  yield* split(rest, script, delimiter).out;
 }
 
 /** Where MySQL's executable comment that opens at `i` ends: past the strings, line comments and comments inside it. */
@@ -43,22 +60,32 @@ function executableEnd(sql: string, i: number): number {
   return sql.length;
 }
 
-function split(sql: string, script: boolean): string[] {
+/**
+ * `partial`: more text follows, so the statement still open at the end is not one yet — it comes back as `rest` (from
+ * the end of the last complete statement) to be read again with the next piece.
+ */
+function split(sql: string, script: boolean, start = ';', partial = false): { out: string[]; rest: string; delimiter: string } {
   const out: string[] = [];
   let cur = '';
   let i = 0;
-  let delimiter = ';';
+  let delimiter = start;
+  /** Where the text after the last complete statement starts. */
+  let cut = 0;
   const command = /DELIMITER[ \t]+(\S+)[^\n]*/iy;
   while (i < sql.length) {
     const c = sql[i];
     const n = sql[i + 1];
     if (script && (c === 'D' || c === 'd') && (i === 0 || sql[i - 1] === '\n') && !cur.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, '').trim()) {
+      // The last line, cut by the end of a piece, may be a DELIMITER command still being read: wait for the rest.
+      if (partial && sql.indexOf('\n', i) < 0 && /^d(?:e(?:l(?:i(?:m(?:i(?:t(?:e(?:r(?:[ \t].*)?)?)?)?)?)?)?)?)?$/i.test(sql.slice(i))) break;
       command.lastIndex = i;
       const m = command.exec(sql);
-      if (m) {
+      // A DELIMITER line cut by the end of a piece (";" of ";;") is read again whole with the next one.
+      if (m && (!partial || sql.indexOf('\n', i) >= 0)) {
         delimiter = m[1];
         cur = '';
         i += m[0].length;
+        cut = i;
         continue;
       }
     }
@@ -98,7 +125,9 @@ function split(sql: string, script: boolean): string[] {
       continue;
     }
     if (!script && c === '$') {
-      const m = /^\$[A-Za-z_]*\$/.exec(sql.slice(i));
+      // Sticky, not a slice of the rest: a big file with many $ (password hashes) would be read again at each one.
+      DOLLAR.lastIndex = i;
+      const m = DOLLAR.exec(sql);
       if (m) {
         const tag = m[0];
         const e = sql.indexOf(tag, i + tag.length);
@@ -112,16 +141,18 @@ function split(sql: string, script: boolean): string[] {
       if (cur.trim()) out.push(cur.trim());
       cur = '';
       i += delimiter.length;
+      cut = i;
       continue;
     }
     cur += c;
     i++;
   }
-  if (cur.trim()) out.push(cur.trim());
+  if (!partial && cur.trim()) out.push(cur.trim());
   // A statement that is only comments is dropped — but MySQL / MariaDB run what is in /*! … */ and /*M! … */ (a
   // mysqldump turns its foreign key checks off that way).
-  return out.filter((s) => s.replace(/--[^\n]*|\/\*(?!M?!)[\s\S]*?\*\//g, '').trim());
+  return { out: out.filter((s) => s.replace(/--[^\n]*|\/\*(?!M?!)[\s\S]*?\*\//g, '').trim()), rest: partial ? sql.slice(cut) : '', delimiter };
 }
+const DOLLAR = /\$[A-Za-z_]*\$/y;
 
 /** A query box's text as the statements it runs, one by one: what a guard checks is what runs. */
 export function splitQuery(engine: DbEngine, text: string): string[] {

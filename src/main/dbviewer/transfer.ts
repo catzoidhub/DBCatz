@@ -7,8 +7,9 @@ import { createGunzip } from 'node:zlib';
 import * as tar from 'tar';
 import type { DvExportOptions, DvImportOptions } from '@shared/types';
 import { DV_DOCUMENT, DV_KEYVALUE, DV_SQL } from '@shared/types';
-import { splitScript } from '@shared/sqlsplit';
-import { literal, quoteIdent, quoteTable, splitStatements, type Driver } from './driver';
+import { splitStream } from '@shared/sqlsplit';
+import { pipeline } from 'node:stream';
+import { literal, quoteIdent, quoteTable, type Driver } from './driver';
 import { quoteArg } from './nosql';
 import { checkName, insertRow } from './ops';
 import { describe, restoreArchive, runPsql, sniff, type PgCtx } from './pgtools';
@@ -242,27 +243,43 @@ export async function importFrom(d: Driver, path: string, o: DvImportOptions, pr
     if (s.kind === 'binary') throw new Error(`${name} is not a text ${o.format === 'sql' ? 'SQL file' : 'script'} (it holds binary data), nor a pg_dump archive or a DBCatz backup.`);
   }
   if (o.format === 'sql') {
-    const text = await readText(path);
     // A plain pg_dump: its data comes as COPY … FROM stdin, which only psql can feed.
-    if (d.engine === 'postgresql' && pg && /^COPY\s.+\sFROM\s+stdin;\s*$/im.test(text)) {
-      const v = /^-- Dumped by pg_dump version (\S+)/m.exec(text)?.[1] ?? null;
-      return runPsql(pg, path, gz, o.database, v, progress);
+    if (d.engine === 'postgresql' && pg) {
+      const copy = await pgPlainDump(path, gz);
+      if (copy.copy) return runPsql(pg, path, gz, o.database, copy.version, progress);
     }
+    // Read in pieces and run each statement as soon as it is complete: a dump of any size (one of 1.5 GB of SQL was
+    // "Cannot create a string longer than 0x1fffffe8 characters" when read whole), in about the memory of its largest
+    // statement. Progress follows the bytes read from the file.
     const my = d.engine === 'mysql' || d.engine === 'mariadb';
-    const all = my ? splitScript(text) : splitStatements(text);
-    const statements = my && o.database ? all.filter((s) => !namesOtherDatabase(s, o.database)) : all;
-    if (!statements.length) throw new Error(`No SQL statements in ${name}`);
+    // MySQL / MariaDB get the file's bytes as they are (Driver.session `bytes`); the splitter only looks at ASCII
+    // (quotes, comments, delimiters), which no byte of a UTF-8 character or of binary data inside a string can fake.
+    const bytes = my && !!d.session;
+    const target = bytes ? Buffer.from(o.database, 'utf8').toString('latin1') : o.database;
+    const size = statSync(path).size;
     let n = 0;
+    let skipped = 0;
+    let read = 0;
+    let last = 0;
     const run = async (exec: (sql: string) => Promise<void>) => {
-      for (const s of statements) {
+      for await (const s of splitStream(textPieces(path, gz, (b) => (read = b), bytes ? 'latin1' : 'utf8'), my)) {
+        if (my && o.database && namesOtherDatabase(s, target)) {
+          skipped++;
+          continue;
+        }
         await exec(s);
-        if (++n % 20 === 0 || n === statements.length) progress(`${n} / ${statements.length} statements`, n, statements.length);
+        n++;
+        if (Date.now() - last > 250) {
+          last = Date.now();
+          progress(`${fmt(n)} statements · ${pct(read, size)}`, read, size);
+        }
       }
     };
-    if (d.session) await d.session(o.database, run);
+    if (d.session) await d.session(o.database, run, { bytes });
     else await run((s) => d.exec(o.database, s));
-    const skipped = all.length - statements.length;
-    return `${n} statements run in ${o.database}${skipped ? `; ${skipped} for other databases (USE, CREATE / DROP DATABASE) skipped` : ''}`;
+    if (!n) throw new Error(`No SQL statements in ${name}`);
+    progress(`${fmt(n)} statements`, size, size);
+    return `${fmt(n)} statements run in ${o.database}${skipped ? `; ${skipped} for other databases (USE, CREATE / DROP DATABASE) skipped` : ''}`;
   }
   if (o.format === 'redis') {
     const text = await readText(path);
@@ -349,6 +366,44 @@ export function parseCsvLine(line: string): string[] {
   }
   out.push(cur);
   return out;
+}
+
+const fmt = (n: number) => n.toLocaleString('en-US');
+const pct = (a: number, b: number) => `${b ? Math.min(100, Math.floor((a / b) * 100)) : 0}%`;
+
+/**
+ * A text file in pieces of about 4 MB, gunzipped on the way when it is gzip; `onRead` gets the bytes read from the file
+ * so far (for progress). UTF-8 characters cut by a piece's end are kept whole; `latin1` gives one character per byte.
+ */
+async function* textPieces(path: string, gz: boolean, onRead: (bytes: number) => void = () => undefined, encoding: BufferEncoding = 'utf8'): AsyncGenerator<string> {
+  const file = createReadStream(path, { highWaterMark: 1 << 20 });
+  let bytes = 0;
+  file.on('data', (b) => onRead((bytes += b.length)));
+  const src: NodeJS.ReadableStream = gz ? pipeline(file, createGunzip(), () => undefined) : file;
+  src.setEncoding(encoding);
+  let buf = '';
+  for await (const chunk of src as AsyncIterable<string>) {
+    buf += chunk;
+    if (buf.length >= 4 << 20) {
+      yield buf;
+      buf = '';
+    }
+  }
+  if (buf) yield buf;
+}
+
+/** Whether a PostgreSQL text dump loads its data with COPY … FROM stdin (psql only), and the pg_dump version it names. */
+async function pgPlainDump(path: string, gz: boolean): Promise<{ copy: boolean; version: string | null }> {
+  let version: string | null = null;
+  let tail = '';
+  for await (const piece of textPieces(path, gz)) {
+    const text = tail + piece;
+    version ??= /^-- Dumped by pg_dump version (\S+)/m.exec(text)?.[1] ?? null;
+    if (/^COPY\s.+\sFROM\s+stdin;\s*$/m.test(text)) return { copy: true, version };
+    // A COPY line cut by the end of a piece is tested again with the next one.
+    tail = text.slice(text.lastIndexOf('\n') + 1);
+  }
+  return { copy: false, version };
 }
 
 /** A text file, gunzipped when it is gzip (by its first bytes, whatever its name). */

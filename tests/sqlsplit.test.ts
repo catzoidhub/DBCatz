@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { statementKind } from '../src/shared/dbsafety';
-import { splitScript, splitStatements } from '../src/shared/sqlsplit';
+import { splitScript, splitStatements, splitStream } from '../src/shared/sqlsplit';
 
 describe('splitStatements', () => {
   test('keeps executable comments, drops plain ones', () => {
@@ -44,5 +44,28 @@ describe('statementKind with executable comments', () => {
   });
   test('PostgreSQL: a comment is only a comment', () => {
     expect(statementKind('postgresql', '/*! SELECT 1 */ DROP TABLE t').destructive).toBe(true);
+  });
+});
+
+describe('splitStream (imports of any size)', () => {
+  const script = [
+    "-- dump\n/*!40014 SET FOREIGN_KEY_CHECKS=0 */;\nCREATE TABLE t (a int, s text);\n",
+    "INSERT INTO t VALUES (1,'it''s; ;; \\\\ \"q\" -- no'),(2,'*/ /*! x */'),(3,'$2y$10$abc;def');\n",
+    'DELIMITER ;;\n/*!50003 CREATE*/ /*!50003 TRIGGER tr BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.s = CONCAT(NEW.s, \';\'); END */;;\nDELIMITER ;\n',
+    '# a comment\nSELECT 1;\nSELECT 2',
+  ].join('');
+  async function* pieces(text: string, size: number) {
+    for (let i = 0; i < text.length; i += size) yield text.slice(i, i + size);
+  }
+  test('the same statements whatever the piece size', async () => {
+    const whole = splitScript(script);
+    for (const size of [1, 2, 3, 5, 7, 13, 64, 1000]) {
+      const got: string[] = [];
+      for await (const s of splitStream(pieces(script, size), true)) got.push(s);
+      expect(got).toEqual(whole);
+    }
+    const plain: string[] = [];
+    for await (const s of splitStream(pieces("SELECT '$a$;'; SELECT $q$ ; $q$; SELECT 3", 4), false)) plain.push(s);
+    expect(plain).toEqual(splitStatements("SELECT '$a$;'; SELECT $q$ ; $q$; SELECT 3"));
   });
 });

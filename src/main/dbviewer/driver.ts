@@ -59,6 +59,15 @@ const leadOf = (sql: string) => sql.replace(/^(\s*(--[^\n]*\n?|#[^\n]*\n?|\/\*[\
 /** Statements that return rows, so they can stop reading after the first `max`. */
 const READS = /^\(*\s*(SELECT|WITH|VALUES|TABLE|SHOW|EXPLAIN|DESCRIBE|DESC)\b/i;
 
+export interface SessionOptions {
+  /**
+   * MySQL / MariaDB: the statements are a file's bytes, one character each (read as latin1), and go to the server as
+   * those very bytes — as the mysql client sends a dump. Binary values in a mysqldump (BLOB, BINARY without --hex-blob)
+   * are not UTF-8: read as text they were changed, and the table's checksum no longer matched (found 2026-12-08).
+   */
+  bytes?: boolean;
+}
+
 export interface Driver {
   readonly engine: DvEngine;
   version(): Promise<string>;
@@ -81,7 +90,7 @@ export interface Driver {
    * A script on one connection of its own, closed at the end: its SET, LOCK TABLES and transactions hold from one
    * statement to the next, and none of them stays behind in the pool. Engines with one connection use exec().
    */
-  session?<T>(db: string, fn: (exec: (sql: string) => Promise<void>) => Promise<T>): Promise<T>;
+  session?<T>(db: string, fn: (exec: (sql: string) => Promise<void>) => Promise<T>, o?: SessionOptions): Promise<T>;
   close(): Promise<void>;
 
   // Document engines (MongoDB, Elasticsearch) do these themselves; SQL engines get them built from SQL in ops.ts.
@@ -345,11 +354,22 @@ class MysqlDriver implements Driver {
     await this.on(db, (c) => c.query(sql));
   }
 
-  async session<T>(db: string, fn: (exec: (sql: string) => Promise<void>) => Promise<T>): Promise<T> {
+  async session<T>(db: string, fn: (exec: (sql: string) => Promise<void>) => Promise<T>, o: SessionOptions = {}): Promise<T> {
     const c = await this.pool.getConnection();
-    const use = db ? `USE ${quoteIdent('mysql', db)}` : '';
+    let use = db ? `USE ${quoteIdent('mysql', db)}` : '';
     try {
       if (use) await c.query(use);
+      if (o.bytes) {
+        // This connection alone (the pool's connections share one config) writes each character as one byte: charset 63
+        // is "binary" to mysql2. The server still reads them as the dump says (its SET NAMES); the connection is
+        // destroyed at the end. Held there: mysql2 follows the server's character_set_client (session tracking) and the
+        // dump's own SET NAMES utf8mb4 switched it back to UTF-8, which wrote every non-ASCII byte twice.
+        const conn = (c as unknown as { connection: { config: object } }).connection;
+        const config = Object.assign(Object.create(Object.getPrototypeOf(conn.config) as object) as object, conn.config);
+        Object.defineProperty(config, 'charsetNumber', { get: () => 63, set: () => undefined, enumerable: true });
+        conn.config = config;
+        use = Buffer.from(use, 'utf8').toString('latin1');
+      }
       return await fn(async (sql) => {
         await c.query(sql);
         // The script stays in the database it was started for, also after the dump made it anew.
@@ -570,6 +590,7 @@ class PgDriver implements Driver {
   }
 
   async session<T>(db: string, fn: (exec: (sql: string) => Promise<void>) => Promise<T>): Promise<T> {
+    // PostgreSQL's text dumps are UTF-8 throughout (bytea is written as escaped text), so `bytes` does not apply.
     const c = await this.pool(db).connect();
     try {
       return await fn(async (sql) => {
